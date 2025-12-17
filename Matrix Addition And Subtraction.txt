@@ -1,0 +1,231 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <pthread.h>
+#include <sys/time.h>
+ 
+#define MAX_SIZE 2000    // maximum matrix size
+#define THREADS 8        // number of threads
+#define PROGRESS_STEP 100 // print progress every 100 rows
+#define PREVIEW_SIZE 5    // print partial matrix
+ 
+int ROWS, COLS;  // User-defined dimensions
+double A[MAX_SIZE][MAX_SIZE], B[MAX_SIZE][MAX_SIZE];
+double C_add_seq[MAX_SIZE][MAX_SIZE], C_add_thr[MAX_SIZE][MAX_SIZE];
+double C_sub_seq[MAX_SIZE][MAX_SIZE], C_sub_thr[MAX_SIZE][MAX_SIZE];
+ 
+// -------------------- THREAD DATA --------------------
+typedef struct {
+    int start_row;
+    int end_row;
+    int thread_id;
+} thread_data;
+ 
+// -------------------- PRINT PARTIAL MATRIX --------------------
+void print_partial_matrix(double M[MAX_SIZE][MAX_SIZE], int rows, int cols, const char* label) {
+    printf("%s - Partial result (%dx%d):\n", label, rows, cols);
+    for (int i = 0; i < rows && i < ROWS; i++) {
+        for (int j = 0; j < cols && j < COLS; j++)
+            printf("%8.2lf ", M[i][j]);
+        printf("\n");
+    }
+    printf("\n");
+}
+ 
+// -------------------- THREAD FUNCTION FOR ADDITION --------------------
+void* add_thread(void* arg) {
+    thread_data* data = (thread_data*)arg;
+    int start = data->start_row;
+    int end   = data->end_row;
+    int tid   = data->thread_id;
+ 
+    for (int i = start; i < end; i++) {
+        for (int j = 0; j < COLS; j++) {
+            C_add_thr[i][j] = A[i][j] + B[i][j];
+        }
+ 
+        // Print progress per thread
+        if ((i - start) % PROGRESS_STEP == 0)
+            printf("Addition Thread %d: computed row %d/%d\n", tid, i + 1, ROWS);
+    }
+    return NULL;
+}
+ 
+// -------------------- THREAD FUNCTION FOR SUBTRACTION --------------------
+void* sub_thread(void* arg) {
+    thread_data* data = (thread_data*)arg;
+    int start = data->start_row;
+    int end   = data->end_row;
+    int tid   = data->thread_id;
+ 
+    for (int i = start; i < end; i++) {
+        for (int j = 0; j < COLS; j++) {
+            C_sub_thr[i][j] = A[i][j] - B[i][j];
+        }
+ 
+        // Print progress per thread
+        if ((i - start) % PROGRESS_STEP == 0)
+            printf("Subtraction Thread %d: computed row %d/%d\n", tid, i + 1, ROWS);
+    }
+    return NULL;
+}
+ 
+// -------------------- MAIN PROGRAM --------------------
+int main() {
+    // Get matrix dimensions from user
+    printf("========================================\n");
+    printf("  MATRIX ADDITION & SUBTRACTION\n");
+    printf("========================================\n");
+    printf("Enter number of rows (max %d): ", MAX_SIZE);
+    scanf("%d", &ROWS);
+    printf("Enter number of columns (max %d): ", MAX_SIZE);
+    scanf("%d", &COLS);
+    
+    // Validate input
+    if (ROWS <= 0 || COLS <= 0 || ROWS > MAX_SIZE || COLS > MAX_SIZE) {
+        printf("❌ Invalid dimensions! Must be between 1 and %d\n", MAX_SIZE);
+        return 1;
+    }
+    
+    printf("\n✅ Matrix dimensions: %d x %d\n", ROWS, COLS);
+    printf("Initializing matrices...\n");
+    
+    // Initialize matrices with values
+    for (int i = 0; i < ROWS; i++) {
+        for (int j = 0; j < COLS; j++) {
+            A[i][j] = (i + j) * 0.5;
+            B[i][j] = (i - j) * 0.3;
+        }
+    }
+    printf("✅ Initialization done!\n");
+ 
+    struct timeval start, end;
+ 
+    // ==================== ADDITION ====================
+    printf("\n========================================\n");
+    printf("        MATRIX ADDITION (A + B)\n");
+    printf("========================================\n");
+    
+    // -------------------- SEQUENTIAL ADDITION --------------------
+    printf("\n[Sequential Addition]\n");
+    gettimeofday(&start, NULL);
+ 
+    for (int i = 0; i < ROWS; i++) {
+        for (int j = 0; j < COLS; j++) {
+            C_add_seq[i][j] = A[i][j] + B[i][j];
+        }
+ 
+        if (i % PROGRESS_STEP == 0)
+            printf("  Row %d/%d completed\n", i + 1, ROWS);
+ 
+        if (i > 0 && i % 500 == 0)
+            print_partial_matrix(C_add_seq, PREVIEW_SIZE, PREVIEW_SIZE, "Addition");
+    }
+ 
+    gettimeofday(&end, NULL);
+    long long add_seq_time = (end.tv_sec - start.tv_sec) * 1000000LL +
+                             (end.tv_usec - start.tv_usec);
+ 
+    printf("✅ Sequential Addition time: %lld microseconds\n", add_seq_time);
+ 
+    // -------------------- THREADED ADDITION --------------------
+    printf("\n[Threaded Addition - %d threads]\n", THREADS);
+    pthread_t thread_add[THREADS];
+    thread_data tdata_add[THREADS];
+ 
+    int rows_per_thread = ROWS / THREADS;
+ 
+    gettimeofday(&start, NULL);
+ 
+    for (int t = 0; t < THREADS; t++) {
+        tdata_add[t].start_row = t * rows_per_thread;
+        tdata_add[t].end_row = (t == THREADS - 1) ? ROWS : (t + 1) * rows_per_thread;
+        tdata_add[t].thread_id = t + 1;
+        pthread_create(&thread_add[t], NULL, add_thread, &tdata_add[t]);
+    }
+ 
+    for (int t = 0; t < THREADS; t++)
+        pthread_join(thread_add[t], NULL);
+ 
+    gettimeofday(&end, NULL);
+    long long add_thr_time = (end.tv_sec - start.tv_sec) * 1000000LL +
+                             (end.tv_usec - start.tv_usec);
+ 
+    printf("✅ Threaded Addition time: %lld microseconds\n", add_thr_time);
+ 
+    // ==================== SUBTRACTION ====================
+    printf("\n========================================\n");
+    printf("      MATRIX SUBTRACTION (A - B)\n");
+    printf("========================================\n");
+    
+    // -------------------- SEQUENTIAL SUBTRACTION --------------------
+    printf("\n[Sequential Subtraction]\n");
+    gettimeofday(&start, NULL);
+ 
+    for (int i = 0; i < ROWS; i++) {
+        for (int j = 0; j < COLS; j++) {
+            C_sub_seq[i][j] = A[i][j] - B[i][j];
+        }
+ 
+        if (i % PROGRESS_STEP == 0)
+            printf("  Row %d/%d completed\n", i + 1, ROWS);
+ 
+        if (i > 0 && i % 500 == 0)
+            print_partial_matrix(C_sub_seq, PREVIEW_SIZE, PREVIEW_SIZE, "Subtraction");
+    }
+ 
+    gettimeofday(&end, NULL);
+    long long sub_seq_time = (end.tv_sec - start.tv_sec) * 1000000LL +
+                             (end.tv_usec - start.tv_usec);
+ 
+    printf("✅ Sequential Subtraction time: %lld microseconds\n", sub_seq_time);
+ 
+    // -------------------- THREADED SUBTRACTION --------------------
+    printf("\n[Threaded Subtraction - %d threads]\n", THREADS);
+    pthread_t thread_sub[THREADS];
+    thread_data tdata_sub[THREADS];
+ 
+    gettimeofday(&start, NULL);
+ 
+    for (int t = 0; t < THREADS; t++) {
+        tdata_sub[t].start_row = t * rows_per_thread;
+        tdata_sub[t].end_row = (t == THREADS - 1) ? ROWS : (t + 1) * rows_per_thread;
+        tdata_sub[t].thread_id = t + 1;
+        pthread_create(&thread_sub[t], NULL, sub_thread, &tdata_sub[t]);
+    }
+ 
+    for (int t = 0; t < THREADS; t++)
+        pthread_join(thread_sub[t], NULL);
+ 
+    gettimeofday(&end, NULL);
+    long long sub_thr_time = (end.tv_sec - start.tv_sec) * 1000000LL +
+                             (end.tv_usec - start.tv_usec);
+ 
+    printf("✅ Threaded Subtraction time: %lld microseconds\n", sub_thr_time);
+ 
+    // -------------------- FINAL RESULTS --------------------
+    printf("\n========================================\n");
+    printf("           PERFORMANCE SUMMARY\n");
+    printf("========================================\n");
+    
+    printf("\n📊 ADDITION RESULTS:\n");
+    printf("  Sequential:  %lld µs\n", add_seq_time);
+    printf("  Threaded:    %lld µs\n", add_thr_time);
+    if (add_thr_time < add_seq_time) {
+        printf("  ✔️  Threading is FASTER by %.2fx\n", (double)add_seq_time / add_thr_time);
+    } else {
+        printf("  ❌ Threading is SLOWER\n");
+    }
+    
+    printf("\n📊 SUBTRACTION RESULTS:\n");
+    printf("  Sequential:  %lld µs\n", sub_seq_time);
+    printf("  Threaded:    %lld µs\n", sub_thr_time);
+    if (sub_thr_time < sub_seq_time) {
+        printf("  ✔️  Threading is FASTER by %.2fx\n", (double)sub_seq_time / sub_thr_time);
+    } else {
+        printf("  ❌ Threading is SLOWER\n");
+    }
+    
+    printf("\n========================================\n");
+ 
+    return 0;
+}
